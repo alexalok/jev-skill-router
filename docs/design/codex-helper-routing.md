@@ -60,9 +60,9 @@ The helper thread is started the way Codex's own temporary structured threads ar
 - `approvalPolicy: "never"` and `approvalsReviewer: "user"`: the helper has no tools, so nothing can ask for approval, and no approval reviewer (guardian / auto review) is ever started for it. The response must echo `approvalPolicy: "never"` and no network access, otherwise the thread is abandoned.
 - Any server-initiated request (approval, tool call, user input) aborts the turn with `SKILLS_HELPER_UNEXPECTED_REQUEST`.
 
-The turn sends `outputSchema` `{scores:[{id, relevance}]}` and `effort` = configured effort. The helper input is the task text plus lines `sN | name | description`, framed as data. Paths and skill bodies are never sent. The plugin itself never opens `SKILL.md`; it only reads `agents/openai.yaml` for the manual-only policy, as today.
+The turn sends a closed `outputSchema` requiring every batch ID, for example `{"scores":{"s0":0.8,"s1":0.2}}` and `effort` = configured effort. The helper input is the task text plus lines `sN | name | description`, framed as data. Paths and skill bodies are never sent. The plugin itself never opens `SKILL.md`; it only reads `agents/openai.yaml` for the manual-only policy, as today.
 
-Validation: unknown ids, duplicate ids, or a relevance outside [0, 1] make the batch `SKILLS_RESPONSE_INVALID`. Ids the helper left out are scored 0 when they are at most 10% of the batch; more than that fails the batch. A failed batch fails the whole ranking; no partial result is used. Response text is capped at 256 KiB.
+Each score must be a finite number in [0, 1]. Missing, duplicate or unknown IDs, malformed output and responses over 256 KiB trigger one retry of that batch within the original client timeout. A broken RPC stream closes the client immediately. A failed batch discards the entire ranking. Initial routing falls back to catalog order. Optional `validationFailures` history records include only reason codes and available counts, including failures followed by a successful retry.
 
 Batching: all candidates go in one turn while the request stays under 60,000 UTF-8 bytes; beyond that the list is split into batches, each on its own ephemeral thread of the same app-server, at most 3 in flight. The task text is capped at 24,000 bytes (existing limit).
 

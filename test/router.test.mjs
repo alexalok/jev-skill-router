@@ -130,7 +130,7 @@ test('catalog failure retries; stale lock recoverable; helper errors cached unra
   assert.match(message.systemMessage,/SKILLS_HELPER_UNEXPECTED_REQUEST/);
   assert.match(message.hookSpecificOutput.additionalContext,/not ranked/);
   assert.deepEqual(await route(f.input,f.config),{});
-  for (const [mode,code] of [['sandbox','SKILLS_HELPER_SANDBOX'],['approval','SKILLS_HELPER_SANDBOX'],['hang','SKILLS_TIMEOUT'],['duplicate','SKILLS_RESPONSE_INVALID'],['unknown','SKILLS_RESPONSE_INVALID'],['range','SKILLS_RESPONSE_INVALID'],['missing','SKILLS_RESPONSE_INVALID'],['one',null]]) {
+  for (const [mode,code] of [['sandbox','SKILLS_HELPER_SANDBOX'],['approval','SKILLS_HELPER_SANDBOX'],['hang','SKILLS_TIMEOUT'],['duplicate','SKILLS_RESPONSE_INVALID'],['unknown','SKILLS_RESPONSE_INVALID'],['range','SKILLS_RESPONSE_INVALID'],['missing','SKILLS_RESPONSE_INVALID'],['one','SKILLS_RESPONSE_INVALID']]) {
     await f.state(mode); const res=await route({...f.input,session_id:mode},{...f.config,timeoutMs:1000});
     if (mode === 'hang') {
       const {pid,dir}=JSON.parse(await readFile(join(f.cwd,'hang-state'),'utf8'));
@@ -185,7 +185,7 @@ test('budget tiers, filtering and UTF-8 batching',async t=>{
   let active=0,max=0;
   const ranked=await rank('task',big,{async structuredTurn(text) {
     active++;max=Math.max(max,active); await new Promise(r=>setImmediate(r));active--;
-    return JSON.stringify({scores:[...text.matchAll(/^(s\d+) \|/gmu)].map(m=>({id:m[1],relevance:0.5}))});
+    return JSON.stringify({scores:Object.fromEntries([...text.matchAll(/^(s\d+) \|/gmu)].map(m=>[m[1],0.5]))});
   }},{},{},0);
   assert.equal(ranked.length,12); assert.equal(max,3);
 });
@@ -743,4 +743,25 @@ test('bundle skips excluded prompts before router config and dashboard startup',
   await writeFile(f.input.transcript_path, JSON.stringify({ type: 'session_meta', payload: { thread_source: 'guardian_review' } }) + '\n');
   assert.deepEqual(f.call(JSON.stringify(f.input)), [{}]);
   await assert.rejects(stat(f.dataDir), { code: 'ENOENT' });
+});
+
+test('invalid scores retry once and persist only safe diagnostics', async t => {
+  for (const mode of ['recover','oversize','duplicate']) {
+    const f = await fixture(t);
+    await f.state(mode);
+    const res = await route(f.input, f.config);
+    assert.equal((await f.calls()).filter(x=>x==='turn/start').length, 2);
+    const record = JSON.parse(await readFile(join(f.dataDir,new Date().toISOString().slice(0,10)+'.jsonl'),'utf8'));
+    if (mode === 'recover') {
+      assert.equal(res.systemMessage, undefined);
+      assert.equal(record.status, 'selected');
+      assert.deepEqual(record.validationFailures, [
+        {reason:'missing',expected:12,received:11,missing:1,duplicates:0}
+      ]);
+    } else {
+      assert.match(res.systemMessage,/SKILLS_RESPONSE_INVALID/);
+      assert.deepEqual(record.validationFailures, Array(2).fill(
+        mode === 'oversize' ? {reason:'size',expected:12} : {reason:'duplicate',expected:12,received:13,missing:0,duplicates:1}));
+    }
+  }
 });

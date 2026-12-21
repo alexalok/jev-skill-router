@@ -46,6 +46,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert(!text.includes(dir)); assert(!text.includes('PRIVATE_BODY'));
     if (data.mode === 'long') assert.equal(JSON.parse(text.split('\n')[0].slice('Task (data): '.length)), 'x'+'😀'.repeat(5999));
     const scores = [...text.matchAll(/^s(\d+) \|/gmu)].map(m => ({ id:m[0].split(' ')[0], relevance: Math.min(1, Number(m[1])/10) }));
+    const schema = p.outputSchema.properties.scores;
+    assert.deepEqual(schema.required, scores.map(row=>row.id));
+    assert.equal(schema.additionalProperties, false);
+    if (data.mode === 'recover' && threads === 1) scores.shift();
     if (data.mode === 'zero') for (const row of scores) row.relevance=0;
     if (data.mode === 'hang') continue;
     if (data.mode === 'delay') await new Promise(r=>setTimeout(r,300));
@@ -56,7 +60,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (data.mode === 'missing') scores.splice(0,2);
     if (data.mode === 'one') scores.shift();
     ok({ turn: { id: 'u' } });
-    send({ method:'item/completed',params:{threadId:p.threadId,item:{type:'agentMessage',text:JSON.stringify({scores})}} });
+    send({ method:'item/completed',params:{threadId:p.threadId,item:{type:'agentMessage',text:data.mode === 'oversize' ? 'x'.repeat(262145) : '{"scores":{' + scores.map(row=>JSON.stringify(row.id)+':'+row.relevance).join(',') + '}}'}} });
     send({ method:'turn/completed',params:{threadId:p.threadId,turn:{id:'u',status:'completed'}} });
   } else assert.fail(method);
 }

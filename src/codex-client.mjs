@@ -63,11 +63,16 @@ export async function openClient({ codexBin, timeoutMs }, cwd) {
     const p = msg.params, turn = turns.get(p?.threadId);
     if (!turn) return;
     if (msg.method === 'item/completed' && p.item?.type === 'agentMessage') {
-      if (typeof p.item.text !== 'string' || Buffer.byteLength(p.item.text) > 256 * 1024) return close(fail('SKILLS_RESPONSE_INVALID'));
+      if (typeof p.item.text !== 'string' || Buffer.byteLength(p.item.text) > 256 * 1024) {
+        turn.invalid = typeof p.item.text === 'string' ? 'size' : 'shape';
+        return;
+      }
       turn.text = p.item.text;
     }
     if (msg.method === 'turn/completed') {
-      if (p.turn?.status === 'completed') turn.resolve(turn.text); else turn.reject(fail('SKILLS_HELPER_FAILED'));
+      if (p.turn?.status !== 'completed') turn.reject(fail('SKILLS_HELPER_FAILED'));
+      else if (turn.invalid) turn.reject(Object.assign(fail('SKILLS_RESPONSE_INVALID'), { reason: turn.invalid }));
+      else turn.resolve(turn.text);
     }
   });
   try {
