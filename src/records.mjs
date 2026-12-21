@@ -38,8 +38,20 @@ export function selectionRecord(value) {
       (['selected', 'none'].includes(value.status) && !(value.candidateCount > 0)) ||
       (value.status === 'no_candidates' && value.candidateCount !== 0) ||
       (selected.length && selected.length > value.candidateCount)) return null;
-  return Object.fromEntries(['version', 'id', 'timestamp', 'cwd', 'sessionId', 'model', 'threshold',
+  const record = Object.fromEntries(['version', 'id', 'timestamp', 'cwd', 'sessionId', 'model', 'threshold',
     ...(v2 ? ['source','reasoningEffort','budget','omittedCount'] : ['maxSkills']), 'candidateCount', 'durationMs', 'status', 'errorCode'].map(key => [key, value[key]]).concat([['selected', selected]]));
+  if (v2 && Array.isArray(value.validationFailures) && value.validationFailures.length) {
+    record.validationFailures = [];
+    for (const item of value.validationFailures) {
+      if (!['protocol','size','json','shape','missing','duplicate','unknown','range'].includes(item?.reason) || !count(item.expected)) return null;
+      const safe = { reason: item.reason, expected: item.expected };
+      for (const key of ['received','missing','duplicates']) {
+        if (count(item[key])) safe[key] = item[key];
+      }
+      record.validationFailures.push(safe);
+    }
+  }
+  return record;
 }
 
 export async function appendSelection(dataDir, event) {

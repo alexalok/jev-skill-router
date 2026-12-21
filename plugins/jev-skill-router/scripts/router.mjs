@@ -787,7 +787,7 @@ var require_createNode = __commonJS({
       if (value instanceof String || value instanceof Number || value instanceof Boolean || typeof BigInt !== "undefined" && value instanceof BigInt) {
         value = value.valueOf();
       }
-      const { aliasDuplicateObjects, onAnchor, onTagObj, schema: schema2, sourceObjects } = ctx;
+      const { aliasDuplicateObjects, onAnchor, onTagObj, schema, sourceObjects } = ctx;
       let ref = void 0;
       if (aliasDuplicateObjects && value && typeof value === "object") {
         ref = sourceObjects.get(value);
@@ -801,7 +801,7 @@ var require_createNode = __commonJS({
       }
       if (tagName?.startsWith("!!"))
         tagName = defaultTagPrefix + tagName.slice(2);
-      let tagObj = findTagObject(value, tagName, schema2.tags);
+      let tagObj = findTagObject(value, tagName, schema.tags);
       if (!tagObj) {
         if (value && typeof value.toJSON === "function") {
           value = value.toJSON();
@@ -812,7 +812,7 @@ var require_createNode = __commonJS({
             ref.node = node2;
           return node2;
         }
-        tagObj = value instanceof Map ? schema2[identity.MAP] : Symbol.iterator in Object(value) ? schema2[identity.SEQ] : schema2[identity.MAP];
+        tagObj = value instanceof Map ? schema[identity.MAP] : Symbol.iterator in Object(value) ? schema[identity.SEQ] : schema[identity.MAP];
       }
       if (onTagObj) {
         onTagObj(tagObj);
@@ -838,7 +838,7 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema2, path, value) {
+    function collectionFromPath(schema, path, value) {
       let v = value;
       for (let i = path.length - 1; i >= 0; --i) {
         const k = path[i];
@@ -856,16 +856,16 @@ var require_Collection = __commonJS({
         onAnchor: () => {
           throw new Error("This should not happen, please report a bug.");
         },
-        schema: schema2,
+        schema,
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
     var isEmptyPath = (path) => path == null || typeof path === "object" && !!path[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
-      constructor(type, schema2) {
+      constructor(type, schema) {
         super(type);
         Object.defineProperty(this, "schema", {
-          value: schema2,
+          value: schema,
           configurable: true,
           enumerable: false,
           writable: true
@@ -876,11 +876,11 @@ var require_Collection = __commonJS({
        *
        * @param schema - If defined, overwrites the original's schema
        */
-      clone(schema2) {
+      clone(schema) {
         const copy = Object.create(Object.getPrototypeOf(this), Object.getOwnPropertyDescriptors(this));
-        if (schema2)
-          copy.schema = schema2;
-        copy.items = copy.items.map((it) => identity.isNode(it) || identity.isPair(it) ? it.clone(schema2) : it);
+        if (schema)
+          copy.schema = schema;
+        copy.items = copy.items.map((it) => identity.isNode(it) || identity.isPair(it) ? it.clone(schema) : it);
         if (this.range)
           copy.range = this.range.slice();
         return copy;
@@ -1832,12 +1832,12 @@ var require_Pair = __commonJS({
         this.key = key;
         this.value = value;
       }
-      clone(schema2) {
+      clone(schema) {
         let { key, value } = this;
         if (identity.isNode(key))
-          key = key.clone(schema2);
+          key = key.clone(schema);
         if (identity.isNode(value))
-          value = value.clone(schema2);
+          value = value.clone(schema);
         return new _Pair(key, value);
       }
       toJSON(_, ctx) {
@@ -2030,17 +2030,17 @@ var require_YAMLMap = __commonJS({
       static get tagName() {
         return "tag:yaml.org,2002:map";
       }
-      constructor(schema2) {
-        super(identity.MAP, schema2);
+      constructor(schema) {
+        super(identity.MAP, schema);
         this.items = [];
       }
       /**
        * A generic collection parsing method that can be extended
        * to other node classes that inherit from YAMLMap
        */
-      static from(schema2, obj, ctx) {
+      static from(schema, obj, ctx) {
         const { keepUndefined, replacer } = ctx;
-        const map = new this(schema2);
+        const map = new this(schema);
         const add = (key, value) => {
           if (typeof replacer === "function")
             value = replacer.call(obj, key, value);
@@ -2056,8 +2056,8 @@ var require_YAMLMap = __commonJS({
           for (const key of Object.keys(obj))
             add(key, obj[key]);
         }
-        if (typeof schema2.sortMapEntries === "function") {
-          map.items.sort(schema2.sortMapEntries);
+        if (typeof schema.sortMapEntries === "function") {
+          map.items.sort(schema.sortMapEntries);
         }
         return map;
       }
@@ -2164,7 +2164,7 @@ var require_map = __commonJS({
           onError("Expected a mapping for this tag");
         return map2;
       },
-      createNode: (schema2, obj, ctx) => YAMLMap.YAMLMap.from(schema2, obj, ctx)
+      createNode: (schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx)
     };
     exports.map = map;
   }
@@ -2184,8 +2184,8 @@ var require_YAMLSeq = __commonJS({
       static get tagName() {
         return "tag:yaml.org,2002:seq";
       }
-      constructor(schema2) {
-        super(identity.SEQ, schema2);
+      constructor(schema) {
+        super(identity.SEQ, schema);
         this.items = [];
       }
       add(value) {
@@ -2260,9 +2260,9 @@ var require_YAMLSeq = __commonJS({
           onComment
         });
       }
-      static from(schema2, obj, ctx) {
+      static from(schema, obj, ctx) {
         const { replacer } = ctx;
-        const seq = new this(schema2);
+        const seq = new this(schema);
         if (obj && Symbol.iterator in Object(obj)) {
           let i = 0;
           for (let it of obj) {
@@ -2302,7 +2302,7 @@ var require_seq = __commonJS({
           onError("Expected a sequence for this tag");
         return seq2;
       },
-      createNode: (schema2, obj, ctx) => YAMLSeq.YAMLSeq.from(schema2, obj, ctx)
+      createNode: (schema, obj, ctx) => YAMLSeq.YAMLSeq.from(schema, obj, ctx)
     };
     exports.seq = seq;
   }
@@ -2498,7 +2498,7 @@ var require_schema = __commonJS({
     var bool = require_bool();
     var float = require_float();
     var int = require_int();
-    var schema2 = [
+    var schema = [
       map.map,
       seq.seq,
       string.string,
@@ -2511,7 +2511,7 @@ var require_schema = __commonJS({
       float.floatExp,
       float.float
     ];
-    exports.schema = schema2;
+    exports.schema = schema;
   }
 });
 
@@ -2577,8 +2577,8 @@ var require_schema2 = __commonJS({
         return str;
       }
     };
-    var schema2 = [map.map, seq.seq].concat(jsonScalars, jsonError);
-    exports.schema = schema2;
+    var schema = [map.map, seq.seq].concat(jsonScalars, jsonError);
+    exports.schema = schema;
   }
 });
 
@@ -2682,9 +2682,9 @@ ${cn.comment}` : item.comment;
         onError("Expected a sequence for this tag");
       return seq;
     }
-    function createPairs(schema2, iterable, ctx) {
+    function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs2 = new YAMLSeq.YAMLSeq(schema2);
+      const pairs2 = new YAMLSeq.YAMLSeq(schema);
       pairs2.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
@@ -2769,8 +2769,8 @@ var require_omap = __commonJS({
         }
         return map;
       }
-      static from(schema2, iterable, ctx) {
-        const pairs$1 = pairs.createPairs(schema2, iterable, ctx);
+      static from(schema, iterable, ctx) {
+        const pairs$1 = pairs.createPairs(schema, iterable, ctx);
         const omap2 = new this();
         omap2.items = pairs$1.items;
         return omap2;
@@ -2797,7 +2797,7 @@ var require_omap = __commonJS({
         }
         return Object.assign(new YAMLOMap(), pairs$1);
       },
-      createNode: (schema2, iterable, ctx) => YAMLOMap.from(schema2, iterable, ctx)
+      createNode: (schema, iterable, ctx) => YAMLOMap.from(schema, iterable, ctx)
     };
     exports.YAMLOMap = YAMLOMap;
     exports.omap = omap;
@@ -2972,8 +2972,8 @@ var require_set = __commonJS({
     var Pair = require_Pair();
     var YAMLMap = require_YAMLMap();
     var YAMLSet = class _YAMLSet extends YAMLMap.YAMLMap {
-      constructor(schema2) {
-        super(schema2);
+      constructor(schema) {
+        super(schema);
         this.tag = _YAMLSet.tag;
       }
       add(key) {
@@ -3017,9 +3017,9 @@ var require_set = __commonJS({
         else
           throw new Error("Set items must all have null values");
       }
-      static from(schema2, iterable, ctx) {
+      static from(schema, iterable, ctx) {
         const { replacer } = ctx;
-        const set2 = new this(schema2);
+        const set2 = new this(schema);
         if (iterable && Symbol.iterator in Object(iterable))
           for (let value of iterable) {
             if (typeof replacer === "function")
@@ -3036,7 +3036,7 @@ var require_set = __commonJS({
       nodeClass: YAMLSet,
       default: false,
       tag: "tag:yaml.org,2002:set",
-      createNode: (schema2, iterable, ctx) => YAMLSet.from(schema2, iterable, ctx),
+      createNode: (schema, iterable, ctx) => YAMLSet.from(schema, iterable, ctx),
       resolve(map, onError) {
         if (identity.isMap(map)) {
           if (map.hasAllNullValues(true))
@@ -3158,7 +3158,7 @@ var require_schema3 = __commonJS({
     var pairs = require_pairs();
     var set = require_set();
     var timestamp = require_timestamp();
-    var schema2 = [
+    var schema = [
       map.map,
       seq.seq,
       string.string,
@@ -3181,7 +3181,7 @@ var require_schema3 = __commonJS({
       timestamp.floatTime,
       timestamp.timestamp
     ];
-    exports.schema = schema2;
+    exports.schema = schema;
   }
 });
 
@@ -3196,7 +3196,7 @@ var require_tags = __commonJS({
     var bool = require_bool();
     var float = require_float();
     var int = require_int();
-    var schema2 = require_schema();
+    var schema = require_schema();
     var schema$1 = require_schema2();
     var binary = require_binary();
     var merge = require_merge();
@@ -3206,7 +3206,7 @@ var require_tags = __commonJS({
     var set = require_set();
     var timestamp = require_timestamp();
     var schemas = /* @__PURE__ */ new Map([
-      ["core", schema2.schema],
+      ["core", schema.schema],
       ["failsafe", [map.map, seq.seq, string.string]],
       ["json", schema$1.schema],
       ["yaml11", schema$2.schema],
@@ -3290,9 +3290,9 @@ var require_Schema = __commonJS({
     var tags = require_tags();
     var sortMapEntriesByKey = (a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
     var Schema = class _Schema {
-      constructor({ compat, customTags, merge, resolveKnownTags, schema: schema2, sortMapEntries, toStringDefaults }) {
+      constructor({ compat, customTags, merge, resolveKnownTags, schema, sortMapEntries, toStringDefaults }) {
         this.compat = Array.isArray(compat) ? tags.getTags(compat, "compat") : compat ? tags.getTags(null, compat) : null;
-        this.name = typeof schema2 === "string" && schema2 || "core";
+        this.name = typeof schema === "string" && schema || "core";
         this.knownTags = resolveKnownTags ? tags.coreKnownTags : {};
         this.tags = tags.getTags(customTags, this.name, merge);
         this.toStringOptions = toStringDefaults ?? null;
@@ -4881,11 +4881,11 @@ var require_compose_scalar = __commonJS({
         scalar.comment = comment;
       return scalar;
     }
-    function findScalarTagByName(schema2, value, tagName, tagToken, onError) {
+    function findScalarTagByName(schema, value, tagName, tagToken, onError) {
       if (tagName === "!")
-        return schema2[identity.SCALAR];
+        return schema[identity.SCALAR];
       const matchWithTest = [];
-      for (const tag of schema2.tags) {
+      for (const tag of schema.tags) {
         if (!tag.collection && tag.tag === tagName) {
           if (tag.default && tag.test)
             matchWithTest.push(tag);
@@ -4896,18 +4896,18 @@ var require_compose_scalar = __commonJS({
       for (const tag of matchWithTest)
         if (tag.test?.test(value))
           return tag;
-      const kt = schema2.knownTags[tagName];
+      const kt = schema.knownTags[tagName];
       if (kt && !kt.collection) {
-        schema2.tags.push(Object.assign({}, kt, { default: false, test: void 0 }));
+        schema.tags.push(Object.assign({}, kt, { default: false, test: void 0 }));
         return kt;
       }
       onError(tagToken, "TAG_RESOLVE_FAILED", `Unresolved tag: ${tagName}`, tagName !== "tag:yaml.org,2002:str");
-      return schema2[identity.SCALAR];
+      return schema[identity.SCALAR];
     }
-    function findScalarTagByTest({ atKey, directives, schema: schema2 }, value, token, onError) {
-      const tag = schema2.tags.find((tag2) => (tag2.default === true || atKey && tag2.default === "key") && tag2.test?.test(value)) || schema2[identity.SCALAR];
-      if (schema2.compat) {
-        const compat = schema2.compat.find((tag2) => tag2.default && tag2.test?.test(value)) ?? schema2[identity.SCALAR];
+    function findScalarTagByTest({ atKey, directives, schema }, value, token, onError) {
+      const tag = schema.tags.find((tag2) => (tag2.default === true || atKey && tag2.default === "key") && tag2.test?.test(value)) || schema[identity.SCALAR];
+      if (schema.compat) {
+        const compat = schema.compat.find((tag2) => tag2.default && tag2.test?.test(value)) ?? schema[identity.SCALAR];
         if (tag.tag !== compat.tag) {
           const ts = directives.tagString(tag.tag);
           const cs = directives.tagString(compat.tag);
@@ -7484,7 +7484,7 @@ function selectionRecord(value) {
     selected.push({ name: skill.name, path: skill.path, probability: skill.probability });
   }
   if (value.status !== "unranked" && value.status === "selected" !== selected.length > 0 || ["selected", "none"].includes(value.status) && !(value.candidateCount > 0) || value.status === "no_candidates" && value.candidateCount !== 0 || selected.length && selected.length > value.candidateCount) return null;
-  return Object.fromEntries([
+  const record2 = Object.fromEntries([
     "version",
     "id",
     "timestamp",
@@ -7498,6 +7498,18 @@ function selectionRecord(value) {
     "status",
     "errorCode"
   ].map((key) => [key, value[key]]).concat([["selected", selected]]));
+  if (v2 && Array.isArray(value.validationFailures) && value.validationFailures.length) {
+    record2.validationFailures = [];
+    for (const item of value.validationFailures) {
+      if (!["protocol", "size", "json", "shape", "missing", "duplicate", "unknown", "range"].includes(item?.reason) || !count(item.expected)) return null;
+      const safe = { reason: item.reason, expected: item.expected };
+      for (const key of ["received", "missing", "duplicates"]) {
+        if (count(item[key])) safe[key] = item[key];
+      }
+      record2.validationFailures.push(safe);
+    }
+  }
+  return record2;
 }
 async function appendSelection(dataDir, event) {
   const record2 = selectionRecord(event);
@@ -8197,12 +8209,16 @@ async function openClient({ codexBin, timeoutMs }, cwd) {
     const p = msg.params, turn = turns.get(p?.threadId);
     if (!turn) return;
     if (msg.method === "item/completed" && p.item?.type === "agentMessage") {
-      if (typeof p.item.text !== "string" || Buffer.byteLength(p.item.text) > 256 * 1024) return close(fail("SKILLS_RESPONSE_INVALID"));
+      if (typeof p.item.text !== "string" || Buffer.byteLength(p.item.text) > 256 * 1024) {
+        turn.invalid = typeof p.item.text === "string" ? "size" : "shape";
+        return;
+      }
       turn.text = p.item.text;
     }
     if (msg.method === "turn/completed") {
-      if (p.turn?.status === "completed") turn.resolve(turn.text);
-      else turn.reject(fail("SKILLS_HELPER_FAILED"));
+      if (p.turn?.status !== "completed") turn.reject(fail("SKILLS_HELPER_FAILED"));
+      else if (turn.invalid) turn.reject(Object.assign(fail("SKILLS_RESPONSE_INVALID"), { reason: turn.invalid }));
+      else turn.resolve(turn.text);
     }
   });
   try {
@@ -8233,7 +8249,7 @@ async function openClient({ codexBin, timeoutMs }, cwd) {
       stable = settled ? entry.skills.length : -1;
       await new Promise((done) => setTimeout(done, 150));
     }
-  }, async structuredTurn(text2, schema2, settings, effective) {
+  }, async structuredTurn(text2, schema, settings, effective) {
     const dir = await mkdtemp(join4(tmpdir(), "skill-ranker-"));
     let threadId;
     try {
@@ -8260,7 +8276,7 @@ async function openClient({ codexBin, timeoutMs }, cwd) {
       const [, output] = await Promise.all([request("turn/start", {
         threadId,
         input: [{ type: "text", text: text2, text_elements: [] }],
-        outputSchema: schema2,
+        outputSchema: schema,
         effort: settings.reasoningEffort
       }), done]);
       return output;
@@ -8272,15 +8288,12 @@ async function openClient({ codexBin, timeoutMs }, cwd) {
 }
 
 // src/ranker.mjs
-var schema = { type: "object", additionalProperties: false, required: ["scores"], properties: { scores: {
-  type: "array",
-  items: {
-    type: "object",
-    additionalProperties: false,
-    required: ["id", "relevance"],
-    properties: { id: { type: "string" }, relevance: { type: "number" } }
-  }
-} } };
+function scoreSchema(ids) {
+  const properties = Object.fromEntries(ids.map((id) => [id, { type: "number", minimum: 0, maximum: 1 }]));
+  return { type: "object", additionalProperties: false, required: ["scores"], properties: {
+    scores: { type: "object", additionalProperties: false, required: ids, properties }
+  } };
+}
 function makeBatches(task, skills) {
   if (Buffer.byteLength(task) > 24e3) throw fail("SKILLS_PROMPT_TOO_LARGE");
   const header = "Task (data): " + JSON.stringify(task) + "\nSkills (id | name | description):\n";
@@ -8302,32 +8315,52 @@ function makeBatches(task, skills) {
   }
   return batches;
 }
-function scores(output, ids) {
+function validate(output, ids) {
+  const expected = ids.length;
   let body;
   try {
     body = JSON.parse(output);
   } catch {
-    throw fail("SKILLS_RESPONSE_INVALID");
+    return { reason: "json", expected };
   }
-  const missing = new Set(ids), values = /* @__PURE__ */ new Map();
-  if (!Array.isArray(body?.scores)) throw fail("SKILLS_RESPONSE_INVALID");
-  for (const row of body.scores) {
-    if (!missing.delete(row?.id) || !Number.isFinite(row.relevance) || row.relevance < 0 || row.relevance > 1)
-      throw fail("SKILLS_RESPONSE_INVALID");
-    values.set(row.id, row.relevance);
-  }
-  if (missing.size * 10 > ids.length) throw fail("SKILLS_RESPONSE_INVALID");
-  return values;
+  if (!isObject(body?.scores) || Object.keys(body).length !== 1) return { reason: "shape", expected };
+  const values = Object.entries(body.scores);
+  if (values.some(([, n]) => !Number.isFinite(n) || n < 0 || n > 1))
+    return { reason: "range", expected, received: values.length };
+  const received = output.replace(/"(?:[^"\\]|\\.)*"/gu, "").split(":").length - 2;
+  const duplicates = received - values.length;
+  const missing = ids.filter((id) => !Object.hasOwn(body.scores, id)).length;
+  const unknown = values.length > expected - missing;
+  const reason = duplicates ? "duplicate" : unknown ? "unknown" : missing ? "missing" : null;
+  return reason ? { reason, expected, received, missing, duplicates } : { values: new Map(values) };
 }
-async function rank(task, skills, client, settings, effective, threshold) {
+async function scoreBatch({ text: text2, ids }, client, settings, effective, failures) {
+  const schema = scoreSchema(ids);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let output;
+    try {
+      output = await client.structuredTurn(text2, schema, settings, effective);
+    } catch (error) {
+      if (error.code !== "SKILLS_RESPONSE_INVALID") throw error;
+      failures.push({ reason: error.reason ?? "protocol", expected: ids.length });
+      if (!error.reason) throw error;
+      continue;
+    }
+    const result2 = validate(output, ids);
+    if (result2.values) return result2.values;
+    failures.push(result2);
+  }
+  throw fail("SKILLS_RESPONSE_INVALID");
+}
+async function rank(task, skills, client, settings, effective, threshold, failures = []) {
   const batches = makeBatches(task, skills), ranked = [];
   let next = 0;
   const workers = Array.from({ length: Math.min(3, batches.length) }, async () => {
     while (next < batches.length) {
-      const { text: text2, ids } = batches[next++];
-      const values = scores(await client.structuredTurn(text2, schema, settings, effective), ids);
-      for (const id of ids) {
-        const probability = values.get(id) ?? 0;
+      const batch = batches[next++];
+      const values = await scoreBatch(batch, client, settings, effective, failures);
+      for (const id of batch.ids) {
+        const probability = values.get(id);
         if (probability >= threshold) ranked.push({ ...skills[Number(id.slice(1))], probability });
       }
     }
@@ -8597,6 +8630,7 @@ function recordFor(source, cwd, sessionId, config) {
     model: config.model,
     reasoningEffort: config.reasoningEffort,
     threshold: source === "search" ? config.searchMinRelevance : null,
+    validationFailures: [],
     budget: null,
     omittedCount: 0,
     candidateCount: null,
@@ -8617,7 +8651,7 @@ async function rankedCatalog(prompt, skills, client, config, effective, model, e
   event.budget = catalogBudget(effective, await contextWindow(effective, model));
   let ordered;
   try {
-    const ranked = await rank(initialTask(prompt), skills.filter((s) => !s.pinned), client, config, effective, config.initialMinRelevance);
+    const ranked = await rank(initialTask(prompt), skills.filter((s) => !s.pinned), client, config, effective, config.initialMinRelevance, event.validationFailures);
     ordered = [...skills.filter((s) => s.pinned).map((s) => ({ ...s, probability: 1 })), ...ranked];
     event.threshold = config.initialMinRelevance;
   } catch (error) {
@@ -8918,7 +8952,7 @@ async function search({ task_description: task, cwd }, config) {
     effective = await guard(client, cwd);
     const skills = (await eligibleSkills(await client.listSkills(cwd))).filter((s) => s.implicit);
     event.candidateCount = skills.length;
-    const selected = (await rank(task, skills, client, config, effective, config.searchMinRelevance)).slice(0, config.searchMaxResults);
+    const selected = (await rank(task, skills, client, config, effective, config.searchMinRelevance, event.validationFailures)).slice(0, config.searchMaxResults);
     event.selected = selected.map(selectedRecord);
     event.omittedCount = skills.length - selected.length;
     event.status = !skills.length ? "no_candidates" : selected.length ? "selected" : "none";

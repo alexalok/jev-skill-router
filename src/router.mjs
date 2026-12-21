@@ -89,7 +89,7 @@ function recordFor(source, cwd, sessionId, config) {
   return { version: 2, id: randomUUID(), timestamp: new Date().toISOString(), cwd,
     sessionId: typeof sessionId === 'string' && sessionId.length <= 200 ? sessionId : null,
     source, model: config.model, reasoningEffort: config.reasoningEffort, threshold: source === 'search' ? config.searchMinRelevance : null,
-    budget: null, omittedCount: 0, candidateCount: null, selected: [], status: 'error', errorCode: null, durationMs: 0 };
+    validationFailures: [], budget: null, omittedCount: 0, candidateCount: null, selected: [], status: 'error', errorCode: null, durationMs: 0 };
 }
 async function record(config, event, start) {
   if (!config.recordSelections) return;
@@ -104,7 +104,7 @@ async function rankedCatalog(prompt, skills, client, config, effective, model, e
   let ordered;
   // Pinned skills skip the helper; history records them at relevance 1.
   try {
-    const ranked = await rank(initialTask(prompt), skills.filter(s => !s.pinned), client, config, effective, config.initialMinRelevance);
+    const ranked = await rank(initialTask(prompt), skills.filter(s => !s.pinned), client, config, effective, config.initialMinRelevance, event.validationFailures);
     ordered = [...skills.filter(s => s.pinned).map(s => ({ ...s, probability: 1 })), ...ranked];
     event.threshold = config.initialMinRelevance;
   } catch (error) { event.errorCode = errorCode(error); ordered = pinnedFirst(skills); }
@@ -395,7 +395,7 @@ export async function search({ task_description: task, cwd }, config) {
     effective = await guard(client, cwd);
     const skills = (await eligibleSkills(await client.listSkills(cwd))).filter(s => s.implicit);
     event.candidateCount = skills.length;
-    const selected = (await rank(task, skills, client, config, effective, config.searchMinRelevance)).slice(0, config.searchMaxResults);
+    const selected = (await rank(task, skills, client, config, effective, config.searchMinRelevance, event.validationFailures)).slice(0, config.searchMaxResults);
     event.selected = selected.map(selectedRecord); event.omittedCount = skills.length - selected.length;
     event.status = !skills.length ? 'no_candidates' : selected.length ? 'selected' : 'none';
     return selected.map(s => s.probability.toFixed(2) + ' ' + catalogLine(s)).join('\n') || 'No skill met the relevance threshold.';

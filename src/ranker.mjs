@@ -1,7 +1,11 @@
-import { fail } from './common.mjs';
-const schema = { type: 'object', additionalProperties: false, required: ['scores'], properties: { scores: {
-  type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'relevance'],
-    properties: { id: { type: 'string' }, relevance: { type: 'number' } } } } } };
+import { fail, isObject } from './common.mjs';
+
+function scoreSchema(ids) {
+  const properties = Object.fromEntries(ids.map(id => [id, { type: 'number', minimum: 0, maximum: 1 }]));
+  return { type: 'object', additionalProperties: false, required: ['scores'], properties: {
+    scores: { type: 'object', additionalProperties: false, required: ids, properties }
+  } };
+}
 
 export function makeBatches(task, skills) {
   if (Buffer.byteLength(task) > 24000) throw fail('SKILLS_PROMPT_TOO_LARGE');
@@ -21,29 +25,54 @@ export function makeBatches(task, skills) {
   return batches;
 }
 
-function scores(output, ids) {
+function validate(output, ids) {
+  const expected = ids.length;
   let body;
-  try { body = JSON.parse(output); } catch { throw fail('SKILLS_RESPONSE_INVALID'); }
-  const missing = new Set(ids), values = new Map();
-  if (!Array.isArray(body?.scores)) throw fail('SKILLS_RESPONSE_INVALID');
-  for (const row of body.scores) {
-    if (!missing.delete(row?.id) || !Number.isFinite(row.relevance) || row.relevance < 0 || row.relevance > 1)
-      throw fail('SKILLS_RESPONSE_INVALID');
-    values.set(row.id, row.relevance);
-  }
-  if (missing.size * 10 > ids.length) throw fail('SKILLS_RESPONSE_INVALID');
-  return values;
+  try { body = JSON.parse(output); } catch { return { reason: 'json', expected }; }
+  if (!isObject(body?.scores) || Object.keys(body).length !== 1) return { reason: 'shape', expected };
+  const values = Object.entries(body.scores);
+  if (values.some(([, n]) => !Number.isFinite(n) || n < 0 || n > 1))
+    return { reason: 'range', expected, received: values.length };
+
+  // JSON.parse collapses repeated keys. A flat numeric map has one colon
+  // per entry plus the wrapper. Exclude colons inside quoted keys.
+  const received = output.replace(/"(?:[^"\\]|\\.)*"/gu, '').split(':').length - 2;
+  const duplicates = received - values.length;
+  const missing = ids.filter(id => !Object.hasOwn(body.scores, id)).length;
+  const unknown = values.length > expected - missing;
+  const reason = duplicates ? 'duplicate' : unknown ? 'unknown' : missing ? 'missing' : null;
+  return reason ? { reason, expected, received, missing, duplicates } : { values: new Map(values) };
 }
 
-export async function rank(task, skills, client, settings, effective, threshold) {
+async function scoreBatch({ text, ids }, client, settings, effective, failures) {
+  const schema = scoreSchema(ids);
+  // Reuse the client and its original timeout across both attempts.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let output;
+    try {
+      output = await client.structuredTurn(text, schema, settings, effective);
+    } catch (error) {
+      if (error.code !== 'SKILLS_RESPONSE_INVALID') throw error;
+      failures.push({ reason: error.reason ?? 'protocol', expected: ids.length });
+      if (!error.reason) throw error; // Malformed RPC closed the shared client.
+      continue;
+    }
+    const result = validate(output, ids);
+    if (result.values) return result.values;
+    failures.push(result);
+  }
+  throw fail('SKILLS_RESPONSE_INVALID');
+}
+
+export async function rank(task, skills, client, settings, effective, threshold, failures = []) {
   const batches = makeBatches(task, skills), ranked = [];
   let next = 0;
   const workers = Array.from({ length: Math.min(3, batches.length) }, async () => {
     while (next < batches.length) {
-      const { text, ids } = batches[next++];
-      const values = scores(await client.structuredTurn(text, schema, settings, effective), ids);
-      for (const id of ids) {
-        const probability = values.get(id) ?? 0;
+      const batch = batches[next++];
+      const values = await scoreBatch(batch, client, settings, effective, failures);
+      for (const id of batch.ids) {
+        const probability = values.get(id);
         if (probability >= threshold) ranked.push({ ...skills[Number(id.slice(1))], probability });
       }
     }
