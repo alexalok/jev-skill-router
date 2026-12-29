@@ -1,17 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, link, unlink, stat, readdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, link, unlink, stat, readdir, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const sessionPath = (dir, session, agent) => typeof session === 'string' && session ?
   join(dir, 'sessions', createHash('sha256').update(session + '\0' + (agent ?? 'root')).digest('hex') + '.json') : null;
 export async function cached(path) {
+  return (await cachedRecord(path))?.block ?? null;
+}
+export async function cachedRecord(path) {
   if (!path) return null;
   try {
-    if (Date.now() - (await stat(path)).mtimeMs > 30 * 86400000) return null;
+    const { mtimeMs } = await stat(path);
+    if (Date.now() - mtimeMs > 30 * 86400000) return null;
     const raw = await readFile(path, 'utf8');
-    let block;
-    try { block = JSON.parse(raw)?.block; } catch { /* Interrupted or invalid cache. */ }
-    if (typeof block === 'string' && block.trim()) return block;
+    let record;
+    try { record = JSON.parse(raw); } catch { /* Interrupted or invalid cache. */ }
+    if (typeof record?.block === 'string' && record.block.trim())
+      return { block: record.block, mcp: record.mcp, mtimeMs };
     await unlink(path);
     return null;
   }
@@ -64,9 +69,14 @@ export async function prepareSessions(dataDir) {
   }
 }
 
-export async function saveBlock(path, block) {
+export async function saveBlock(path, block, mcp, originalMtimeMs) {
   if (!path) return;
   const tmp = path + '.' + randomUUID();
-  try { await writeFile(tmp, JSON.stringify({ block }), { mode: 0o600, flag: 'wx' }); await rename(tmp, path); }
+  try {
+    await writeFile(tmp, JSON.stringify({ block, mcp }), { mode: 0o600, flag: 'wx' });
+    // Recording a compaction window must not renew the skill selection.
+    if (originalMtimeMs !== undefined) await utimes(tmp, new Date(), originalMtimeMs / 1000);
+    await rename(tmp, path);
+  }
   finally { await unlink(tmp).catch(() => {}); }
 }

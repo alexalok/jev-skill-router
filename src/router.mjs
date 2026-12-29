@@ -11,10 +11,13 @@ import { installAppStartup, removeAppStartup, startDashboardForApp } from './app
 import { fail, isObject, errorCode } from './common.mjs';
 import { eligibleSkills, catalogBudget, catalogLine, contextWindow, pinnedFirst, render } from './catalog.mjs';
 import { openClient } from './codex-client.mjs';
-import { rank } from './ranker.mjs';
-import { sessionPath, prepareSessions, cached, acquire, saveBlock } from './session-state.mjs';
+import { rank, rankOpening } from './ranker.mjs';
+import { refreshMcp } from './mcp-catalog.mjs';
+import { mcpSettings, openingCatalog, openingMcp, restoreSession } from './mcp-routing.mjs';
+import { sessionPath, prepareSessions, cached, cachedRecord, acquire, saveBlock } from './session-state.mjs';
 import { serve } from './mcp.mjs';
 
+const defaultInitialRelevance = 0.8;
 export async function loadConfig(env = process.env) {
   const file = env.JEV_SKILL_ROUTER_CONFIG || join(homedir(), '.config', 'jev-skill-router', 'config.json');
   let saved = {};
@@ -27,7 +30,8 @@ export async function loadConfig(env = process.env) {
   const config = {
     reasoningEffort: saved.reasoningEffort ?? 'medium',
     model: typeof saved.model === 'string' && saved.model.startsWith('jev-') ? 'gpt-6-luna' : saved.model ?? 'gpt-6-luna',
-    initialMinRelevance: saved.initialMinRelevance ?? 0.8,
+    initialMinRelevance: saved.initialMinRelevance ?? defaultInitialRelevance,
+    mcpRouter: mcpSettings(saved.mcpRouter, defaultInitialRelevance),
     searchMinRelevance: saved.searchMinRelevance ?? 0.8,
     searchMaxResults: saved.searchMaxResults ?? 10,
     timeoutMs: saved.timeoutMs ?? 45000,
@@ -98,21 +102,23 @@ async function record(config, event, start) {
 }
 const selectedRecord = ({ name, path, probability = null }) => ({ name, path, probability });
 
-async function rankedCatalog(prompt, skills, client, config, effective, model, event) {
+async function rankedCatalog(prompt, skills, client, config, effective, model, event, candidates = []) {
   event.candidateCount = skills.length;
   event.budget = catalogBudget(effective, await contextWindow(effective, model));
-  let ordered;
+  let ordered, mcps = [];
   // Pinned skills skip the helper; history records them at relevance 1.
   try {
-    const ranked = await rank(initialTask(prompt), skills.filter(s => !s.pinned), client, config, effective, config.initialMinRelevance, event.validationFailures);
-    ordered = [...skills.filter(s => s.pinned).map(s => ({ ...s, probability: 1 })), ...ranked];
+    const ranked = await rankOpening(initialTask(prompt), skills.filter(s => !s.pinned), client, config,
+      effective, config.initialMinRelevance, event.validationFailures, candidates);
+    ordered = [...skills.filter(s => s.pinned).map(s => ({ ...s, probability: 1 })), ...ranked.skills];
+    mcps = ranked.mcps;
     event.threshold = config.initialMinRelevance;
   } catch (error) { event.errorCode = errorCode(error); ordered = pinnedFirst(skills); }
   const rendered = render(ordered, event.budget, event.errorCode && 'helper unavailable: ' + event.errorCode);
   event.selected = rendered.selected.map(selectedRecord);
   event.omittedCount = skills.length - event.selected.length;
   event.status = event.errorCode ? 'unranked' : !skills.length ? 'no_candidates' : event.selected.length ? 'selected' : 'none';
-  return rendered;
+  return { ...rendered, mcps };
 }
 
 const threadMarker = '<!-- skill-router:create-thread:v2 ';
@@ -311,8 +317,10 @@ export async function route(input, config) {
     return input.tool_name === 'mcp__codex_app__create_thread' ? createThread(input, config) : spawnAgent(input, config);
   if (input.hook_event_name === 'SessionStart' && input.source === 'compact') {
     try {
-      const saved = await cached(sessionPath(config.dataDir, input.session_id, input.agent_id));
-      return saved ? context('SessionStart', saved) : {};
+      const path = sessionPath(config.dataDir, input.session_id, input.agent_id);
+      const saved = await cachedRecord(path);
+      const text = saved && await restoreSession(input, config, path, saved);
+      return text ? context('SessionStart', text) : {};
     } catch { return { systemMessage: 'Skill Router cache unavailable (SKILLS_CACHE_UNAVAILABLE).' }; }
   }
   if (input.hook_event_name !== 'UserPromptSubmit') return {};
@@ -320,53 +328,52 @@ export async function route(input, config) {
   if (typeof input.prompt !== 'string' || typeof input.cwd !== 'string' || !isAbsolute(input.cwd))
     return block(fail('SKILLS_INPUT_INVALID'));
   const cwd = resolve(input.cwd), started = performance.now(), event = recordFor('initial', cwd, input.session_id, config);
-  let client, effective, release, output, path, pendingBlock;
+  let client, effective, release, output, path, pendingBlock, pendingMcp;
   try {
     client = await openClient(config, cwd);
     effective = await guard(client, cwd);
     if (!input.prompt.trim()) return {};
-    const attached = attachedCatalog(input.prompt);
-    // Some clients also submit the rewritten opening message as a prompt. It is
-    // already visible: adopt only under an identity distinct from the caller.
+    // An attachment already supplied the skills. Adopt it only under a
+    // distinct child identity, never into the caller's session record.
+    const agent = attachedCatalog(input.prompt);
+    const attached = agent ?? attachedThreadCatalog(input.prompt);
     if (attached) {
-      const childIdentity = typeof attached.metadata.session === 'string' && attached.metadata.session &&
+      const parent = attached.metadata;
+      const childIdentity = typeof parent.session === 'string' && parent.session &&
         typeof input.session_id === 'string' && input.session_id &&
-        (input.session_id !== attached.metadata.session ||
-          (typeof input.agent_id === 'string' && input.agent_id && input.agent_id !== attached.metadata.agent));
-      if (childIdentity) {
-        path = sessionPath(config.dataDir, input.session_id, input.agent_id);
-        if (path) {
-          await prepareSessions(config.dataDir);
-          release = await acquire(path, config.timeoutMs);
-          if (release && !await cached(path)) await saveBlock(path, attached.block);
-        }
-      }
-      return {};
-    }
-    const threadAttached = attachedThreadCatalog(input.prompt);
-    if (threadAttached) {
-      if (typeof threadAttached.metadata.session === 'string' && threadAttached.metadata.session &&
-          typeof input.session_id === 'string' && input.session_id && input.session_id !== threadAttached.metadata.session) {
-        path = sessionPath(config.dataDir, input.session_id, input.agent_id);
-        if (path) {
-          await prepareSessions(config.dataDir);
-          release = await acquire(path, config.timeoutMs);
-          if (release && !await cached(path)) await saveBlock(path, threadAttached.block);
-        }
-      }
-      return {};
+        (input.session_id !== parent.session || (agent && typeof input.agent_id === 'string' &&
+          input.agent_id && input.agent_id !== parent.agent));
+      if (!childIdentity) return {};
     }
 
     path = sessionPath(config.dataDir, input.session_id, input.agent_id);
     if (path) {
-      if (await cached(path)) return {};
+      const saved = await cachedRecord(path);
+      if (saved) {
+        if (!saved.mcp?.pending) return {};
+        const text = await restoreSession(input, config, path, saved);
+        return text ? context('UserPromptSubmit', text) : {};
+      }
       await prepareSessions(config.dataDir);
       release = await acquire(path, config.timeoutMs);
       if (!release || await cached(path)) return {};
     }
+    if (attached) {
+      // With no skill batch, rankOpening uses local matching only. Never
+      // copy a parent's MCP state or submit an extra inference request.
+      const catalog = await openingCatalog(input, config, cwd, client, effective).catch(() => null);
+      const ranked = catalog && await rankOpening(initialTask(attached.task), [], client, config, effective,
+        config.initialMinRelevance, [], catalog.candidates);
+      const mcp = openingMcp(catalog, ranked?.mcps, config.mcpRouter);
+      await saveBlock(path, attached.block, mcp.saved);
+      return mcp.text ? context('UserPromptSubmit', mcp.text) : {};
+    }
     const skills = await eligibleSkills(await client.listSkills(cwd));
-    const rendered = await rankedCatalog(input.prompt, skills, client, config, effective, input.model, event);
-    output = context('UserPromptSubmit', rendered.block);
+    const catalog = await openingCatalog(input, config, cwd, client, effective).catch(() => null);
+    const rendered = await rankedCatalog(input.prompt, skills, client, config, effective, input.model, event, catalog?.candidates);
+    const mcp = openingMcp(catalog, rendered.mcps, config.mcpRouter);
+    output = context('UserPromptSubmit', rendered.block + mcp.text);
+    pendingMcp = mcp.saved;
     if (event.errorCode) output.systemMessage = `Skill Router helper unavailable (${event.errorCode}); using catalog order.`;
     pendingBlock = rendered.block;
   } catch (error) {
@@ -378,7 +385,7 @@ export async function route(input, config) {
       if (output) {
         try { await record(config, event, started); }
         catch { output.systemMessage = [output.systemMessage, 'Skill Router history unavailable (SKILLS_RECORD_UNAVAILABLE).'].filter(Boolean).join(' '); }
-        if (pendingBlock) await saveBlock(path, pendingBlock);
+        if (pendingBlock) await saveBlock(path, pendingBlock, pendingMcp);
       }
     } catch { output.systemMessage = 'Skill Router cache unavailable (SKILLS_CACHE_UNAVAILABLE); next prompt will retry.'; }
     finally { await release?.().catch(() => {}); }
@@ -455,6 +462,11 @@ async function main() {
       routingEnabled: process.env.JEV_SKILL_ROUTER_DISABLED !== '1', port, idleTimeoutMs: automatic ? 30 * 60 * 1000 : 0 });
     process.stdout.write(`Skill Router dashboard: http://127.0.0.1:${server.address().port}\n`);
     return;
+  }
+  if (process.argv[2] === '--refresh-mcp') {
+    if (process.argv.length !== 3) throw fail('SKILLS_ARGUMENT_INVALID');
+    if (process.env.JEV_SKILL_ROUTER_DISABLED === '1' || !config.mcpRouter.enabled) throw fail('SKILLS_DISABLED');
+    return refreshMcp(config, process.cwd());
   }
   if (process.argv[2] === '--list') {
     const cwd = process.cwd(), client = await openClient(config, cwd);

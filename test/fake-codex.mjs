@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 const cwd = process.cwd(), dir = process.env.JEV_FAKE_ROOT || cwd, data = JSON.parse(readFileSync(join(dir, 'fake.json')));
 const send = message => console.log(JSON.stringify(message));
-let initialized = false, threads = 0, lists = 0;
+let initialized = false, threads = 0, lists = 0, scans = 0;
 assert.deepEqual(process.argv.slice(2), ['app-server','--stdio']);
 assert.equal(process.env.JEV_SKILL_ROUTER_DISABLED, '1');
 for await (const line of createInterface({ input: process.stdin })) {
@@ -21,7 +21,20 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert(initialized);
   if (method === 'config/read') {
     if (data.mode === 'badConfig') send({ id, error: {} });
-    else ok({ config: { skills: data.skills, plugins: data.plugins, mcp_servers: p.cwd === cwd ? { project: {} } : { user: {} } } });
+    else ok({ config: { skills: data.skills, plugins: data.plugins, mcp_servers: p.cwd === cwd ? data.policy ?? { project: {} } : { user: {} } } });
+  } else if (method === 'account/read') {
+    assert(!p.refreshToken);
+    ok({account:{type:'chatgpt',email:data.email ?? 'user@example.test'}});
+  } else if (method === 'mcpServerStatus/list' || method === 'app/list') {
+    if (method === 'mcpServerStatus/list') assert.equal(p.detail, 'toolsAndAuthOnly');
+    const pages = method === 'app/list' ? data.apps : data.servers;
+    const page = Number(p.cursor ?? 0);
+    if (method === 'mcpServerStatus/list' && page === 0 && ++scans <= data.churn) {
+      send({method:'notifications/tools/list_changed', params:{}});
+      send({method:'notifications/tools/list_changed', params:{}});
+    }
+    if (pages?.[page] === null) send({ id, error: { message: 'failed page' } });
+    else ok({data: pages?.[page] ?? [], nextCursor: page+1 < pages?.length ? String(page+1) : null});
   } else if (method === 'skills/list') {
     // Like real Codex, plugin skills (the second half here) appear only after a few reads.
     assert.deepEqual(p.cwds, [cwd]); assert.equal(p.forceReload, true);
@@ -34,7 +47,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(p.approvalPolicy, 'never'); assert.equal(p.approvalsReviewer, 'user');
     for (const k of ['environments','dynamicTools','selectedCapabilityRoots','runtimeWorkspaceRoots']) assert.deepEqual(p[k], []);
     assert.equal(p.config.default_permissions, ':read-only');
-    assert.deepEqual(p.config.mcp_servers, { project: {enabled:false}, user:{enabled:false} });
+    assert.deepEqual(p.config.mcp_servers, Object.fromEntries(
+      [...Object.keys(data.policy ?? {project:{}}), 'user'].map(name => [name, {enabled:false}])));
     for (const key of ['apps','shell_tool','unified_exec','plugins','hooks','multi_agent']) assert.equal(p.config['features.'+key],false);
     if (data.mode === 'hang') writeFileSync(join(dir,'hang-state'),JSON.stringify({pid:process.pid,dir:p.cwd}));
     ok({ thread: { id: 't'+ ++threads }, approvalPolicy: data.mode === 'approval' ? 'on-request' : 'never',
@@ -46,6 +60,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert(!text.includes(dir)); assert(!text.includes('PRIVATE_BODY'));
     if (data.mode === 'long') assert.equal(JSON.parse(text.split('\n')[0].slice('Task (data): '.length)), 'x'+'😀'.repeat(5999));
     const scores = [...text.matchAll(/^s(\d+) \|/gmu)].map(m => ({ id:m[0].split(' ')[0], relevance: Math.min(1, Number(m[1])/10) }));
+    for (const match of text.matchAll(/^(m\d+) \| ("[^"]+") \|/gmu)) {
+      const name = JSON.parse(match[2]);
+      assert(Object.hasOwn(data.mcpScores, name), 'unexpected MCP candidate ' + name);
+      scores.push({id:match[1], relevance:data.mcpScores[name]});
+    }
     const schema = p.outputSchema.properties.scores;
     assert.deepEqual(schema.required, scores.map(row=>row.id));
     assert.equal(schema.additionalProperties, false);
