@@ -26,7 +26,7 @@ Codex may still process the prompt if the hook is disabled, untrusted, missing N
 
 `UserPromptSubmit` is ignored when `transcript_path` is null or missing, or when the transcript's first `session_meta` line identifies a guardian review (`payload.thread_source: "guardian_review"`, with `payload.source.subagent.other: "guardian"` as a fallback). These internal threads return `{}` before config checks: no ranker, session cache, selection history, or dashboard startup. The native-instructions guard is deliberately skipped because these threads are outside skill routing.
 
-Only the transcript header is inspected (at most 256 KiB), never an app database. Unreadable, malformed, oversized, or unknown metadata preserves normal routing and its guard. Normal chats, subagents, side conversations, forks, automations, and `create_thread` chats remain eligible. `PreToolUse`, search, and compaction restore are unchanged.
+This internal-thread check inspects the transcript header (at most 256 KiB). Optional MCP routing also reads a bounded tail of the transcript. Neither reads an app database. Unreadable, malformed, oversized, or unknown metadata preserves normal routing and its guard. Normal chats, subagents, side conversations, forks, automations, and `create_thread` chats remain eligible.
 
 ## What reaches the model
 
@@ -47,6 +47,43 @@ Both fresh-context and full-history children receive the task-specific catalog; 
 Resume reuses the cache; ordinary forks rank anew. Root compaction restores the cached list without a model call, possibly on the next turn. Cached lists expire after 30 days. Helper failures inject the budgeted catalog in its original order and report a safe error code. Spawn config/discovery failures leave the task unchanged and report a warning, matching the former subagent fallback policy. Unknown spawn paths or non-string task payloads are left untouched. Role/profile overrides invisible to the hook are not resolved. See [Codex hook coverage and rewrite contract](https://learn.chatgpt.com/docs/hooks#tool-coverage).
 
 For a different task, call `search_skills` with `task_description` (1–24,000 UTF-8 bytes) and `cwd` (absolute task directory). It applies the same guard, filters by relevance, then returns up to the configured limit. No matches and service errors produce distinct results.
+
+## Optional MCP recommendations
+
+To recommend MCP namespaces alongside skills, add this object to `~/.config/jev-skill-router/config.json`. Routing defaults to off. The example opts in.
+
+```json
+{
+  "mcpRouter": {
+    "enabled": true,
+    "initialMinRelevance": 0.8,
+    "maxContextTokens": 512,
+    "descriptions": {}
+  }
+}
+```
+
+Run this once from each target project directory, with the same Codex executable, account and environment used by the hook. **Refresh can start configured MCP servers.** Repeat after configuration, permissions or tool changes and at least every 24 hours while using cached summaries.
+
+```sh
+node "<plugin-root>/scripts/router.mjs" --refresh-mcp
+```
+
+Refresh requires a verifiable Codex account. It reports `updated`, `skipped` and `partial`. It reads server and connector metadata and permitted tools. When available, it also lists Desktop tools through the app pipe. A separate client may see only part of the catalog and cannot rely on notifications from other connections. Refresh never invokes a listed tool. The private `dataDir/mcp` cache stores identifiers, hashes, extracted phrases and validation state. It excludes raw descriptions, prompts, transcripts, credentials and schemas.
+
+- The hook reads the current session's structured `world_state` snapshots and updates in the last 16 MiB of the transcript. Only that session's deferred MCP namespaces qualify, including names omitted from the visible hint. Missing or unverifiable inventory leaves skills alone. A refresh cannot add a namespace to the thread.
+- Short English templates give server or connector capabilities twice the weight of distinct tool capabilities. Unknown vocabulary can leave gaps. Supply trusted single-line overrides by exact namespace ID, for example `"descriptions": {"mcp__notes": "Search project notes."}`. Limit each to 120 Unicode code points. Keep secrets out of overrides. Permission checks still apply.
+- Names and summaries share existing skill scoring requests to your provider. Overflow or missing scores use local word matching. The independent inclusive cutoff defaults to 0.8. The separate 512-token estimate allows 2,048 UTF-8 bytes including guidance. Only complete rows fit. The budget must cover the heading and guidance (at least 45 tokens). If no rows qualify, the hook still points to native discovery when MCPs are available. Codex handles subsequent lookup and execution. `search_skills` stays unchanged.
+- On compaction, the hook rechecks saved scores, metadata and membership against the new window without a model call. If its full snapshot arrives late, skills restore immediately and the next eligible prompt gets one MCP-only retry. Child sessions need their own verified inventory. Hooks and transcript formats vary by host.
+
+Manual and automatic compaction were tested with Desktop's bundled Codex 0.180.0-alpha.5.1 and CLI 0.172.0. On the tested Desktop build, this optional setting in Codex `config.toml` reduces duplicate descriptions. Leave it out on unsupported hosts, including the tested standalone CLI. Native descriptions can then overlap recommendations.
+
+```toml
+[features]
+omit_tool_namespace_descriptions = true
+```
+
+To roll back, set `mcpRouter.enabled` to `false`, restore your previous Codex flag and start a fresh chat. The router never edits Codex configuration.
 
 ## Router settings
 

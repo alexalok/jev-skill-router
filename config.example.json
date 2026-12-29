@@ -2,6 +2,12 @@
   "model": "gpt-6-luna",
   "reasoningEffort": "medium",
   "initialMinRelevance": 0.8,
+  "mcpRouter": {
+    "enabled": true,
+    "initialMinRelevance": 0.8,
+    "maxContextTokens": 512,
+    "descriptions": {}
+  },
   "searchMaxResults": 10,
   "searchMinRelevance": 0.8,
   "timeoutMs": 45000,
